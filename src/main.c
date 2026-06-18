@@ -103,10 +103,10 @@ int main(void)
 #elif defined (MICROSTEPPING_MOTOR_USART_EXAMPLE)
   /* Fill the L6470_DaisyChainMnemonic structure */
   Fill_L6470_DaisyChainMnemonic();
-	
+
 	/*Initialize the motor parameters */
 	Motor_Param_Reg_Init();
-  
+
   /* Infinite loop */
   while (1)
   {
