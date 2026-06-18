@@ -37,6 +37,8 @@
  
 #include "example.h"
 #include "example_usart.h"
+#include "axis_safety.h"
+#include "xnucleoihm02a1.h"
 
 /**
   * @defgroup   MotionControl
@@ -107,11 +109,14 @@ int main(void)
 	/*Initialize the motor parameters */
 	Motor_Param_Reg_Init();
 
+  /* Motors can run only after the direction-aware limit protection is armed. */
+  AxisSafety_Init();
+  AxisSafety_StartProtectedMotion();
+
   /* Infinite loop */
   while (1)
   {
-    /* Check if any Application Command for L6470 has been entered by USART */
-    USART_CheckAppCmd();
+    AxisSafety_Process();
   }
 #endif
 }

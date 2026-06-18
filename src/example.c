@@ -34,6 +34,7 @@
 
 #include "example.h"
 #include "example_usart.h"
+#include "axis_safety.h"
 #include "params.h"
 #include "xnucleoihm02a1.h"
 
@@ -271,6 +272,12 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
   switch (GPIO_Pin)
   {
+  case GPIO_PIN_4:
+  case GPIO_PIN_8:
+  case GPIO_PIN_9:
+  case GPIO_PIN_10:
+    AxisSafety_OnLimitInterrupt(GPIO_Pin);
+    break;
   case GPIO_PIN_13:
     BSP_EmergencyStop();
     break;
