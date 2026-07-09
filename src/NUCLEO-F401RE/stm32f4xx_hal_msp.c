@@ -65,18 +65,18 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* hadc)
   if(hadc->Instance==ADC1)
   {
     /* GPIO clocks enable */
-    __GPIOB_CLK_ENABLE();
+    __GPIOA_CLK_ENABLE();
     
     /* Peripheral clock enable */
     __ADC1_CLK_ENABLE();
   
     /**ADC1 GPIO Configuration    
-    PB0     ------> ADC1_IN8 
+    PA0     ------> ADC1_IN0 (Nucleo A0) 
     */
     GPIO_InitStruct.Pin = GPIO_PIN_0;
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
   }
 }
 
@@ -88,9 +88,9 @@ void HAL_ADC_MspDeInit(ADC_HandleTypeDef* hadc)
     __ADC1_CLK_DISABLE();
   
     /**ADC1 GPIO Configuration    
-    PB0     ------> ADC1_IN8 
+    PA0     ------> ADC1_IN0 (Nucleo A0) 
     */
-    HAL_GPIO_DeInit(GPIOB, GPIO_PIN_0);
+    HAL_GPIO_DeInit(GPIOA, GPIO_PIN_0);
   }
 }
 

@@ -1,5 +1,6 @@
 #include "axis_safety.h"
 
+#include "axis_adc.h"
 #include "example_usart.h"
 #include "L6470.h"
 #include "xnucleoihm02a1.h"
@@ -314,7 +315,9 @@ static void Safety_PrintStatus(LimitSwitchState_t switches)
   Debug_Print(Direction_Name(axes[AXIS_X].direction));
   Debug_Print(" Ydir=");
   Debug_Print(Direction_Name(axes[AXIS_Y].direction));
-  Debug_Print(fault_latched ? " | FAULT\r\n" : " | SAFE\r\n");
+  Debug_Print(fault_latched ? " | FAULT" : " | SAFE");
+  AxisAdc_PrintStatusColumns();
+  Debug_Print("\r\n");
 }
 
 static void Test_PrintResult(const char *name, uint8_t passed)

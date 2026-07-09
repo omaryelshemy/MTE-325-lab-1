@@ -398,7 +398,7 @@ void MX_ADC1_Init(void)
   ADC_ChannelConfTypeDef sConfig;
 
   /* GPIO Ports Clock Enable */
-  __GPIOB_CLK_ENABLE();
+  __GPIOA_CLK_ENABLE();
 
     /**Configure the global features of the ADC (Clock, Resolution, Data Alignment and number of conversion) 
     */
@@ -417,9 +417,9 @@ void MX_ADC1_Init(void)
 
     /**Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time. 
     */
-  sConfig.Channel = ADC_CHANNEL_8;
+  sConfig.Channel = ADC_CHANNEL_0;
   sConfig.Rank = 1;
-  sConfig.SamplingTime = ADC_SAMPLETIME_3CYCLES;
+  sConfig.SamplingTime = ADC_SAMPLETIME_84CYCLES;
   HAL_ADC_ConfigChannel(&hadc1, &sConfig);
 
 }
