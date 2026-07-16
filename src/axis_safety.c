@@ -226,7 +226,10 @@ static uint8_t Axis_CommandDirection(AxisId_t axis, AxisDirection_t direction,
 
   if (Axis_MotionIsUnsafe(axis, direction, switches))
   {
-    Debug_Print("SAFETY BLOCK: attempted motion farther into a pressed limit.\r\n");
+    if (state->running)
+    {
+      Debug_Print("LIMIT STOP: potentiometer command is blocked by this axis limit.\r\n");
+    }
     Axis_Stop(axis);
     return 0U;
   }
@@ -264,32 +267,42 @@ static void Safety_HandleAxis(AxisId_t axis, LimitSwitchState_t switches)
 {
   AxisState_t *state = &axes[axis];
   AxisDirection_t safe_direction;
+  float recovery_speed; /* Remember the speed used before the limit was hit. */
 
   if (!state->running || !Axis_MotionIsUnsafe(axis, state->direction, switches))
   {
     return;
   }
 
-  if (manual_control_active)
-  {
-    Debug_Print("LIMIT STOP: turn the potentiometer toward the safe direction.\r\n");
-    Axis_Stop(axis);
-    return;
-  }
+  if (manual_control_active) // Check whether the potentiometers are controlling the motors.
+  { // Start the manual limit case.
+    Debug_Print("LIMIT STOP: this motor waits for its limit switch to be released.\r\n"); // Explain the stop.
+    Axis_Stop(axis); // Stop only the motor belonging to the pressed limit.
+    return; // Do not automatically change the potentiometer's direction command.
+  } // End the manual limit case.
 
   safe_direction = Axis_DirectionAwayFromPressedLimit(axis, switches);
+  recovery_speed = state->speed_steps_s; /* Save the speed before stopping the motor. */
   Debug_Print("LIMIT REVERSAL: ");
   Debug_Print(Axis_Name(axis));
   Debug_Print(" axis now moving ");
   Debug_Print(Direction_Name(safe_direction));
   Debug_Print(" away from the pressed switch.\r\n");
-  Axis_CommandDirection(axis, safe_direction, switches, state->speed_steps_s);
+  Axis_Stop(axis); /* Stop immediately so the driver does not slowly change direction. */
+  Axis_CommandDirection(axis, safe_direction, switches, recovery_speed); /* Immediately run away from the limit. */
 }
 
 static void Safety_Evaluate(LimitSwitchState_t switches, uint8_t from_interrupt)
 {
   uint8_t x_at_limit = switches.x_min || switches.x_max;
   uint8_t y_at_limit = switches.y_min || switches.y_max;
+
+  if (manual_control_active) // Check whether direction and speed come from the potentiometers.
+  { // Start independent manual limit handling.
+    Safety_HandleAxis(AXIS_X, switches); // Stop only X if its current direction reaches an X limit.
+    Safety_HandleAxis(AXIS_Y, switches); // Stop only Y if its current direction reaches a Y limit.
+    return; // Skip automatic reversal and the old both-motors fault behavior.
+  } // End independent manual limit handling.
 
   if (Axis_HasSameAxisFault(AXIS_X, switches))
   {
@@ -457,7 +470,7 @@ void AxisSafety_StartProtectedMotion(void)
 
 void AxisSafety_StartManualControl(void) // Prepare the safety code for potentiometer commands.
 { // Start the manual-control setup.
-  manual_control_active = 1U; // Tell limit handling to stop instead of automatically reversing.
+  manual_control_active = 1U; // Allow protected speed commands from the potentiometers.
   Motors_StopAll(); // Make sure both motors begin stopped.
   if (!protection_active) // Check that the limit switches were initialized.
   { // Start the setup-error case.

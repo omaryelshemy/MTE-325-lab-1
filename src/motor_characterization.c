@@ -15,8 +15,6 @@
 #define REVERSE_MOTOR_1 1U // Use 1 for 0 V=FWD and 3.3 V=REV; use 0 to swap them.
 
 static uint32_t last_update_ms = 0U; // Remember when the potentiometers were last read.
-static int16_t last_motor_0_speed = 32767; // Use an impossible first speed so Motor 0 updates once.
-static int16_t last_motor_1_speed = 32767; // Use an impossible first speed so Motor 1 updates once.
 static uint8_t motor_0_armed = 0U; // Keep Motor 0 off until A0 is centered once.
 static uint8_t motor_1_armed = 0U; // Keep Motor 1 off until A1 is centered once.
 
@@ -58,8 +56,6 @@ void MotorCharacterization_Process(void) // Repeatedly control both motors from 
   { // Start the ADC-error case.
     AxisSafety_SetManualSpeed(0U, 0); // Stop Motor 0 if an ADC reading fails.
     AxisSafety_SetManualSpeed(1U, 0); // Stop Motor 1 if an ADC reading fails.
-    last_motor_0_speed = 0; // Remember that Motor 0 was stopped.
-    last_motor_1_speed = 0; // Remember that Motor 1 was stopped.
     motor_0_armed = 0U; // Require A0 to return to center after an ADC error.
     motor_1_armed = 0U; // Require A1 to return to center after an ADC error.
     return; // Leave because motor commands need valid knob readings.
@@ -76,14 +72,6 @@ void MotorCharacterization_Process(void) // Repeatedly control both motors from 
     motor_1_armed = motor_1_speed == 0; // Arm Motor 1 only when A1 reaches the center zone.
     motor_1_speed = 0; // Keep Motor 1 stopped during this arming check.
   } // End the Motor 1 arming check.
-  if (motor_0_speed != last_motor_0_speed) // Check whether Motor 0's command changed.
-  { // Start the Motor 0 update.
-    AxisSafety_SetManualSpeed(0U, motor_0_speed); // Safely send Motor 0 its new command.
-    last_motor_0_speed = motor_0_speed; // Remember Motor 0's new command.
-  } // End the Motor 0 update.
-  if (motor_1_speed != last_motor_1_speed) // Check whether Motor 1's command changed.
-  { // Start the Motor 1 update.
-    AxisSafety_SetManualSpeed(1U, motor_1_speed); // Safely send Motor 1 its new command.
-    last_motor_1_speed = motor_1_speed; // Remember Motor 1's new command.
-  } // End the Motor 1 update.
+  AxisSafety_SetManualSpeed(0U, motor_0_speed); // Reapply A0 so Motor 0 resumes immediately after its limit releases.
+  AxisSafety_SetManualSpeed(1U, motor_1_speed); // Reapply A1 so Motor 1 resumes immediately after its limit releases.
 } // Finish one D3 update.
