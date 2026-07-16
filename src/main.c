@@ -39,6 +39,7 @@
 #include "example_usart.h"
 #include "axis_adc.h"
 #include "axis_safety.h"
+#include "motor_characterization.h" /* Gives main the simple D3 potentiometer-control functions. */
 #include "xnucleoihm02a1.h"
 
 /**
@@ -114,12 +115,14 @@ int main(void)
 
   /* Motors can run only after the direction-aware limit protection is armed. */
   AxisSafety_Init();
-  AxisSafety_StartProtectedMotion();
+  AxisSafety_StartManualControl(); /* Keep both motors stopped until a potentiometer requests motion. */
+  MotorCharacterization_Init(); /* Prepare the two-potentiometer D3 demonstration. */
 
   /* Infinite loop */
   while (1)
   {
     AxisSafety_Process();
+    MotorCharacterization_Process(); /* Read both potentiometers and update both motors. */
   }
 #endif
 }

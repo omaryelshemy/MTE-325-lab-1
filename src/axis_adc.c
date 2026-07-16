@@ -1,176 +1,167 @@
+// Gives this file the two ADC function names used by main.c.
 #include "axis_adc.h"
 
+// Gives us snprintf() for building one serial message.
+#include <stdio.h>
+
+// Gives us USART_Transmit() for the serial monitor.
 #include "example_usart.h"
+
+// Gives us hadc1, the ADC control variable.
 #include "xnucleoihm02a1_interface.h"
 
-#define AXIS_ADC_CHANNEL ADC_CHANNEL_0
-#define AXIS_ADC_MAX_COUNT 4095U
-#define AXIS_ADC_RESOLUTION_BITS 12U
-#define AXIS_ADC_VREF_MV 3300U
-#define AXIS_ADC_SAMPLE_COUNT 8U
+#define ADC_MAX       4095U  // 12 bits gives values from 0 to 4095.
+#define ADC_VREF_MV   3300U  // The board reference voltage is 3300 mV.
+#define ADC_SAMPLES   8U     // Average 8 readings to reduce noise.
 
-static uint16_t calibration_min = AXIS_ADC_MAX_COUNT;
-static uint16_t calibration_max = 0U;
-static uint8_t adc_ready = 0U;
+static uint8_t adc_ready = 0U;            // 1 means the ADC setup worked.
 
-static void Adc_Print(const char *text)
+// Send text to the serial monitor.
+static void Print(const char *text) // text is the message we want to display.
 {
-  USART_Transmit(&huart2, (uint8_t *)text);
+  USART_Transmit(&huart2, (uint8_t *)text); // Send the text using UART 2.
 }
 
-static void Adc_PrintU32(uint32_t value)
+// Take 8 ADC readings from one channel and return their average.
+uint8_t AxisAdc_Read(uint32_t channel, uint16_t *average) // average stores the final ADC result.
 {
-  char buffer[11];
-  uint8_t index = 0U;
-  uint8_t write = 0U;
-  uint32_t divisor = 1000000000UL;
+  ADC_ChannelConfTypeDef config = {0}; // Store the channel settings for this read.
+  uint32_t total = 0U; // Store the total of all 8 readings.
+  uint8_t i;           // Count how many readings we have taken.
 
-  if (value == 0U)
-  {
-    Adc_Print("0");
-    return;
-  }
+  // Do not read the ADC if setup failed.
+  if (!adc_ready) // Check that ADC setup finished successfully.
+    return 0U; // Return 0 to mean the reading failed.
 
-  while (divisor > 0U)
+  // Switch the ADC to the requested channel before reading it.
+  config.Channel = channel; // Select the input channel.
+  config.Rank = 1U; // Read only this channel.
+  config.SamplingTime = ADC_SAMPLETIME_84CYCLES; // Allow the input to settle.
+  if (HAL_ADC_ConfigChannel(&hadc1, &config) != HAL_OK) // Check that channel setup worked.
+    return 0U; // Return 0 to mean the reading failed.
+
+  // Repeat the ADC reading 8 times.
+  for (i = 0U; i < ADC_SAMPLES; i++) // Start at 0 and stop after 8 readings.
   {
-    uint8_t digit = (uint8_t)(value / divisor);
-    if (digit != 0U || write)
+    // Start one ADC reading.
+    // Then wait up to 10 ms for it to finish.
+    if (HAL_ADC_Start(&hadc1) != HAL_OK || // Check whether the ADC started.
+        HAL_ADC_PollForConversion(&hadc1, 10U) != HAL_OK) // Check whether it finished.
     {
-      buffer[index++] = (char)('0' + digit);
-      write = 1U;
-    }
-    value %= divisor;
-    divisor /= 10U;
-  }
-
-  buffer[index] = '\0';
-  Adc_Print(buffer);
-}
-
-static uint8_t Adc_ReadRaw(uint16_t *raw)
-{
-  uint32_t sum = 0U;
-  uint8_t sample;
-
-  if (!adc_ready)
-  {
-    return 0U;
-  }
-
-  for (sample = 0U; sample < AXIS_ADC_SAMPLE_COUNT; sample++)
-  {
-    if (HAL_ADC_Start(&hadc1) != HAL_OK)
-    {
-      return 0U;
-    }
-    if (HAL_ADC_PollForConversion(&hadc1, 10U) != HAL_OK)
-    {
-      HAL_ADC_Stop(&hadc1);
-      return 0U;
+      HAL_ADC_Stop(&hadc1); // Stop the ADC if there was an error.
+      return 0U;            // Return 0 to mean the reading failed.
     }
 
-    sum += HAL_ADC_GetValue(&hadc1);
-    HAL_ADC_Stop(&hadc1);
+    total += HAL_ADC_GetValue(&hadc1); // Get the raw value and add it to the total.
+    HAL_ADC_Stop(&hadc1);              // Stop the ADC after this reading.
   }
 
-  *raw = (uint16_t)((sum + (AXIS_ADC_SAMPLE_COUNT / 2U)) / AXIS_ADC_SAMPLE_COUNT);
-  return 1U;
+  // Divide the total by 8 to get the average.
+  // Adding half of 8 makes the integer division round correctly.
+  *average = (uint16_t)((total + ADC_SAMPLES / 2U) / ADC_SAMPLES); // Save rounded average.
+
+  return 1U; // Return 1 to mean the reading worked.
 }
 
-static uint32_t Adc_RawToMillivolts(uint16_t raw)
+// Set up ADC1 to read analog pins A0 and A1.
+void AxisAdc_Init(void) // This function runs once when the board starts.
 {
-  return ((uint32_t)raw * AXIS_ADC_VREF_MV + (AXIS_ADC_MAX_COUNT / 2U)) /
-         AXIS_ADC_MAX_COUNT;
+  // This structure stores the settings for the ADC input channel.
+  ADC_ChannelConfTypeDef channel = {0}; // Start all channel settings at zero.
+
+  // Select ADC peripheral number 1.
+  hadc1.Instance = ADC1; // Select ADC peripheral number 1.
+
+  // Divide the 84 MHz peripheral clock by 4.
+  // This gives the ADC a 21 MHz clock.
+  hadc1.Init.ClockPrescaler = ADC_CLOCKPRESCALER_PCLK_DIV4; // Change 84 MHz to 21 MHz.
+
+  // Use 12-bit precision.
+  // A 12-bit result can be from 0 to 4095.
+  hadc1.Init.Resolution = ADC_RESOLUTION12b; // Give results from 0 to 4095.
+
+  // Disable scanning because we only read one channel.
+  hadc1.Init.ScanConvMode = DISABLE; // We only use one input channel.
+
+  // Disable continuous mode because we start each reading ourselves.
+  hadc1.Init.ContinuousConvMode = DISABLE; // Read only when our code asks.
+
+  // Disable discontinuous mode because we are not reading a group of channels.
+  hadc1.Init.DiscontinuousConvMode = DISABLE; // Do not split a channel group.
+
+  // Do not use an external signal to start a reading.
+  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE; // No hardware trigger.
+
+  // Start each ADC reading from the code.
+  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START; // Start readings with code.
+
+  // Put the 12-bit result on the right side of the data register.
+  hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT; // Keep result in the lower 12 bits.
+
+  // Take one conversion each time the ADC starts.
+  hadc1.Init.NbrOfConversion = 1U; // Take one conversion at a time.
+
+  // Do not use DMA to move ADC readings.
+  hadc1.Init.DMAContinuousRequests = DISABLE; // The CPU reads the value directly.
+
+  // Use the normal end-of-conversion setting.
+  hadc1.Init.EOCSelection = DISABLE; // Use the normal completion flag.
+
+  // Channel 0 is connected to PA0, which is Arduino pin A0.
+  channel.Channel = ADC_CHANNEL_0; // Channel 0 is pin PA0 / Arduino A0.
+
+  // This channel is first in the conversion order.
+  channel.Rank = 1U; // Read this channel first.
+
+  // Let the input settle for 84 ADC clock cycles before converting.
+  channel.SamplingTime = ADC_SAMPLETIME_84CYCLES; // Allow 84 cycles for settling.
+
+  // Apply the ADC settings and the channel settings.
+  if (HAL_ADC_Init(&hadc1) != HAL_OK || // Check that ADC setup worked.
+      HAL_ADC_ConfigChannel(&hadc1, &channel) != HAL_OK) // Check channel setup.
+  {
+    Print("ADC A0 init failed.\r\n"); // Tell the user that setup failed.
+    return;                          // Leave the function without enabling readings.
+  }
+
+  adc_ready = 1U; // Setup worked, so ADC readings are now allowed.
+
+  // Tell the user which ADC settings are active.
+  Print("ADC A0/A1 active: PA0/PA1, 12-bit, 0..4095 counts, Vref=3300mV.\r\n");
 }
 
-static uint32_t Adc_RawToPercent(uint16_t raw)
+// Read the ADC, calculate useful values, and print them.
+void AxisAdc_PrintStatusColumns(void) // Print the latest ADC information.
 {
-  return ((uint32_t)raw * 100U + (AXIS_ADC_MAX_COUNT / 2U)) /
-         AXIS_ADC_MAX_COUNT;
-}
+  uint16_t raw_a0;      // Store the averaged ADC value from A0.
+  uint16_t raw_a1;      // Store the averaged ADC value from A1.
+  uint32_t millivolts_a0; // Store the A0 voltage from 0 to 3300 mV.
+  uint32_t millivolts_a1; // Store the A1 voltage from 0 to 3300 mV.
+  uint32_t percent_a0;  // Store the A0 input level from 0 to 100 percent.
+  uint32_t percent_a1;  // Store the A1 input level from 0 to 100 percent.
+  char text[96];        // Store the message sent to the serial monitor.
 
-void AxisAdc_Init(void)
-{
-  ADC_ChannelConfTypeDef config;
+  Print(" | ADC "); // Print the title for the ADC information.
 
-  __HAL_RCC_GPIOA_CLK_ENABLE();
-  __HAL_RCC_ADC1_CLK_ENABLE();
-
-  hadc1.Instance = ADC1;
-  hadc1.Init.ClockPrescaler = ADC_CLOCKPRESCALER_PCLK_DIV4;
-  hadc1.Init.Resolution = ADC_RESOLUTION12b;
-  hadc1.Init.ScanConvMode = DISABLE;
-  hadc1.Init.ContinuousConvMode = DISABLE;
-  hadc1.Init.DiscontinuousConvMode = DISABLE;
-  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
-  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
-  hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
-  hadc1.Init.NbrOfConversion = 1U;
-  hadc1.Init.DMAContinuousRequests = DISABLE;
-  hadc1.Init.EOCSelection = DISABLE;
-
-  if (HAL_ADC_Init(&hadc1) != HAL_OK)
+  // Get one averaged ADC reading from each analog pin.
+  if (!AxisAdc_Read(ADC_CHANNEL_0, &raw_a0) || !AxisAdc_Read(ADC_CHANNEL_1, &raw_a1)) // Read A0/A1 and check for an error.
   {
-    Adc_Print("ADC A0 init failed.\r\n");
-    adc_ready = 0U;
-    return;
+    Print("ERR"); // Show ERR if the reading failed.
+    return;       // Stop this status update.
   }
 
-  config.Channel = AXIS_ADC_CHANNEL;
-  config.Rank = 1U;
-  config.SamplingTime = ADC_SAMPLETIME_84CYCLES;
-  config.Offset = 0U;
+  // Convert the raw values from 0-4095 into 0-3300 mV.
+  millivolts_a0 = ((uint32_t)raw_a0 * ADC_VREF_MV + ADC_MAX / 2U) / ADC_MAX; // Scale A0 to 0-3300 mV.
+  millivolts_a1 = ((uint32_t)raw_a1 * ADC_VREF_MV + ADC_MAX / 2U) / ADC_MAX; // Scale A1 to 0-3300 mV.
 
-  if (HAL_ADC_ConfigChannel(&hadc1, &config) != HAL_OK)
-  {
-    Adc_Print("ADC A0 channel config failed.\r\n");
-    adc_ready = 0U;
-    return;
-  }
+  // Convert the raw values from 0-4095 into 0-100 percent.
+  percent_a0 = ((uint32_t)raw_a0 * 100U + ADC_MAX / 2U) / ADC_MAX; // Scale A0 to 0-100%.
+  percent_a1 = ((uint32_t)raw_a1 * 100U + ADC_MAX / 2U) / ADC_MAX; // Scale A1 to 0-100%.
 
-  adc_ready = 1U;
-  Adc_Print("ADC A0 active: PA0/ADC1_IN0, ");
-  Adc_PrintU32(AXIS_ADC_RESOLUTION_BITS);
-  Adc_Print("-bit, 0..");
-  Adc_PrintU32(AXIS_ADC_MAX_COUNT);
-  Adc_Print(" counts, Vref=");
-  Adc_PrintU32(AXIS_ADC_VREF_MV);
-  Adc_Print("mV.\r\n");
-}
+  // Put all ADC values into one line of text.
+  snprintf(text, sizeof(text), "A0 raw=%u mV=%lu pct=%lu | A1 raw=%u mV=%lu pct=%lu", // Choose message format.
+           (unsigned int)raw_a0, (unsigned long)millivolts_a0, (unsigned long)percent_a0, // Add A0 values.
+           (unsigned int)raw_a1, (unsigned long)millivolts_a1, (unsigned long)percent_a1); // Add A1 values.
 
-void AxisAdc_PrintStatusColumns(void)
-{
-  uint16_t raw;
-  uint32_t millivolts;
-
-  Adc_Print(" | ADC ");
-  if (!Adc_ReadRaw(&raw))
-  {
-    Adc_Print("ERR");
-    return;
-  }
-
-  if (raw < calibration_min)
-  {
-    calibration_min = raw;
-  }
-  if (raw > calibration_max)
-  {
-    calibration_max = raw;
-  }
-
-  millivolts = Adc_RawToMillivolts(raw);
-
-  Adc_Print("raw=");
-  Adc_PrintU32(raw);
-  Adc_Print("/");
-  Adc_PrintU32(AXIS_ADC_MAX_COUNT);
-  Adc_Print(" mV=");
-  Adc_PrintU32(millivolts);
-  Adc_Print(" pct=");
-  Adc_PrintU32(Adc_RawToPercent(raw));
-  Adc_Print(" cal=");
-  Adc_PrintU32(calibration_min);
-  Adc_Print("-");
-  Adc_PrintU32(calibration_max);
+  Print(text); // Display all ADC values on the serial monitor.
 }

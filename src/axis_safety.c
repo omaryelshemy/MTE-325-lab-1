@@ -62,17 +62,19 @@ typedef struct
   uint8_t motor_id;
   AxisDirection_t direction;
   uint8_t running;
+  float speed_steps_s; /* Remember the current speed for limit handling. */
 } AxisState_t;
 
 static AxisState_t axes[2] = {
-  {X_MOTOR_ID, AXIS_DIRECTION_STOPPED, 0U},
-  {Y_MOTOR_ID, AXIS_DIRECTION_STOPPED, 0U}
+  {X_MOTOR_ID, AXIS_DIRECTION_STOPPED, 0U, 0.0F},
+  {Y_MOTOR_ID, AXIS_DIRECTION_STOPPED, 0U, 0.0F}
 };
 
 static volatile uint8_t limit_event_pending = 0U;
 static volatile uint16_t last_interrupt_pin = 0U;
 static uint8_t protection_active = 0U;
 static uint8_t fault_latched = 0U;
+static uint8_t manual_control_active = 0U; /* 1 means the potentiometers control the motors. */
 static uint32_t last_safety_poll_ms = 0U;
 static uint32_t last_debug_report_ms = 0U;
 
@@ -208,10 +210,11 @@ static void Axis_Stop(AxisId_t axis)
 
   state->direction = AXIS_DIRECTION_STOPPED;
   state->running = 0U;
+  state->speed_steps_s = 0.0F;
 }
 
 static uint8_t Axis_CommandDirection(AxisId_t axis, AxisDirection_t direction,
-                                     LimitSwitchState_t switches)
+                                     LimitSwitchState_t switches, float speed_steps_s)
 {
   AxisState_t *state = &axes[axis];
 
@@ -232,11 +235,12 @@ static uint8_t Axis_CommandDirection(AxisId_t axis, AxisDirection_t direction,
   {
     BSP_L6470_Run(EXPBRD_ID(0), state->motor_id,
                   Axis_ToDriverDirection(direction),
-                  Step_s_2_Speed(MOTOR_SPEED_STEPS_S));
+                  Step_s_2_Speed(speed_steps_s));
   }
 
   state->direction = direction;
   state->running = 1U;
+  state->speed_steps_s = speed_steps_s;
   return 1U;
 }
 
@@ -266,13 +270,20 @@ static void Safety_HandleAxis(AxisId_t axis, LimitSwitchState_t switches)
     return;
   }
 
+  if (manual_control_active)
+  {
+    Debug_Print("LIMIT STOP: turn the potentiometer toward the safe direction.\r\n");
+    Axis_Stop(axis);
+    return;
+  }
+
   safe_direction = Axis_DirectionAwayFromPressedLimit(axis, switches);
   Debug_Print("LIMIT REVERSAL: ");
   Debug_Print(Axis_Name(axis));
   Debug_Print(" axis now moving ");
   Debug_Print(Direction_Name(safe_direction));
   Debug_Print(" away from the pressed switch.\r\n");
-  Axis_CommandDirection(axis, safe_direction, switches);
+  Axis_CommandDirection(axis, safe_direction, switches, state->speed_steps_s);
 }
 
 static void Safety_Evaluate(LimitSwitchState_t switches, uint8_t from_interrupt)
@@ -409,6 +420,7 @@ void AxisSafety_StartProtectedMotion(void)
   AxisDirection_t y_direction;
 
   Safety_PrintStatus(switches);
+  manual_control_active = 0U;
 
   if (!protection_active)
   {
@@ -438,10 +450,53 @@ void AxisSafety_StartProtectedMotion(void)
     Debug_Print("STARTUP RECOVERY: one or more limits are pressed; moving only away.\r\n");
   }
 
-  Axis_CommandDirection(AXIS_X, x_direction, switches);
-  Axis_CommandDirection(AXIS_Y, y_direction, switches);
+  Axis_CommandDirection(AXIS_X, x_direction, switches, MOTOR_SPEED_STEPS_S);
+  Axis_CommandDirection(AXIS_Y, y_direction, switches, MOTOR_SPEED_STEPS_S);
   Debug_Print("Protected motion started.\r\n");
 }
+
+void AxisSafety_StartManualControl(void) // Prepare the safety code for potentiometer commands.
+{ // Start the manual-control setup.
+  manual_control_active = 1U; // Tell limit handling to stop instead of automatically reversing.
+  Motors_StopAll(); // Make sure both motors begin stopped.
+  if (!protection_active) // Check that the limit switches were initialized.
+  { // Start the setup-error case.
+    Debug_Print("MANUAL CONTROL BLOCKED: limit protection is not active.\r\n"); // Explain why motors stay off.
+    return; // Leave because motion would not be protected.
+  } // End the setup-error case.
+  if (!AXIS_SAFETY_TEST_MODE && !Motors_Responding()) // Check both motor drivers before accepting commands.
+  { // Start the driver-error case.
+    Safety_LatchFault("FAULT: motor drivers are not responding over SPI. Motors remain off.\r\n"); // Stop and report the fault.
+    return; // Leave because the motor drivers are unavailable.
+  } // End the driver-error case.
+  Debug_Print("D3 manual control ready: A0 controls Motor0/X and A1 controls Motor1/Y.\r\n"); // Show the control mapping.
+} // Finish the manual-control setup.
+
+void AxisSafety_SetManualSpeed(uint8_t motor_id, int16_t speed_steps_s) // Safely command one signed speed.
+{ // Start one manual motor command.
+  AxisId_t axis; // Store which axis is being commanded.
+  AxisDirection_t direction; // Store the requested motor direction.
+  LimitSwitchState_t switches; // Store the four current limit-switch states.
+  uint16_t positive_speed; // Store speed without a plus or minus sign.
+  if (!manual_control_active || motor_id > Y_MOTOR_ID) // Reject commands before setup or for an invalid motor.
+  { // Start the rejected-command case.
+    return; // Ignore an unsafe or invalid command.
+  } // End the rejected-command case.
+  axis = (AxisId_t)motor_id; // Motor 0 is X and motor 1 is Y.
+  if (speed_steps_s == 0) // Check whether the potentiometer is centered.
+  { // Start the stopped-speed case.
+    Axis_Stop(axis); // Stop this motor in the center zone.
+    return; // No Run command is needed.
+  } // End the stopped-speed case.
+  direction = speed_steps_s > 0 ? AXIS_DIRECTION_POSITIVE : AXIS_DIRECTION_NEGATIVE; // Use the sign as direction.
+  positive_speed = speed_steps_s > 0 ? (uint16_t)speed_steps_s : (uint16_t)(-speed_steps_s); // Remove the sign.
+  switches = LimitSwitches_Read(); // Read the limits immediately before moving.
+  if (axes[axis].running && axes[axis].direction != direction) // Check for a direct direction change.
+  { // Start the direction-change case.
+    Axis_Stop(axis); // Stop before reversing the motor.
+  } // End the direction-change case.
+  Axis_CommandDirection(axis, direction, switches, (float)positive_speed); // Run only if the requested direction is safe.
+} // Finish one manual motor command.
 
 void AxisSafety_Process(void)
 {
